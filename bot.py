@@ -102,7 +102,8 @@ BTN_DOWNLOAD = "🎵 Скачать MP3"
 BTN_BPM = "🎚 BPM и тональность"
 BTN_HELP = "❓ Помощь"
 BTN_STATS = "📊 Статистика"
-MENU_BUTTONS = {BTN_DOWNLOAD, BTN_BPM, BTN_HELP, BTN_STATS}
+BTN_CONTACT = "💬 Связаться с нами"
+MENU_BUTTONS = {BTN_DOWNLOAD, BTN_BPM, BTN_HELP, BTN_STATS, BTN_CONTACT}
 AUDIO_EXT = (".mp3", ".wav", ".m4a", ".flac", ".ogg", ".aac", ".aiff", ".aif")
 
 
@@ -316,6 +317,22 @@ async def join(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     save_stats()
     await update.message.reply_text("👑 Готово! Теперь ты тоже владелец — тебе доступна /stats.",
                                     reply_markup=main_menu(uid))
+
+
+async def reply_to_user(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Владелец отвечает клиенту через бота: /reply ID текст ответа."""
+    if update.effective_user.id not in STATS.get("owners", []):
+        return
+    if len(context.args) < 2 or not context.args[0].isdigit():
+        await update.message.reply_text("Формат: /reply ID_пользователя текст ответа")
+        return
+    user_id = int(context.args[0])
+    answer = " ".join(context.args[1:])[:3500]
+    try:
+        await context.bot.send_message(user_id, "💬 Ответ команды:\n\n" + answer)
+        await update.message.reply_text("Ответ отправлен через бота ✅")
+    except TelegramError:
+        await update.message.reply_text("Не удалось отправить ответ. Возможно, пользователь заблокировал бота.")
 
 
 # ---------- Spotify / Apple Music / Яндекс Музыка ----------
@@ -994,7 +1011,7 @@ async def bpm_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 # ---------- Меню ----------
 
 def main_menu(user_id: int) -> ReplyKeyboardMarkup:
-    rows = [[BTN_DOWNLOAD, BTN_BPM], [BTN_HELP]]
+    rows = [[BTN_DOWNLOAD, BTN_BPM], [BTN_HELP, BTN_CONTACT]]
     if user_id in STATS["owners"]:
         rows[1].append(BTN_STATS)
     return ReplyKeyboardMarkup(rows, resize_keyboard=True)
@@ -1022,6 +1039,9 @@ async def menu_button(update: Update, context: ContextTypes.DEFAULT_TYPE, text: 
             "Если в названии файла указан строй (например 430hz), покажу и детюн для автотюна.\n"
             "Кнопка 🎚 есть и под каждым MP3, который я присылаю."
         )
+    elif text == BTN_CONTACT:
+        context.user_data["contact_mode"] = True
+        await update.message.reply_text("Напиши сообщение для команды. Я передам его владельцам бота, и они смогут ответить тебе здесь.")
     elif text == BTN_STATS and uid in STATS["owners"]:
         await stats(update, context)
     else:
@@ -1130,6 +1150,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if text in MENU_BUTTONS:
         await menu_button(update, context, text)
         return
+    if context.user_data.pop("contact_mode", False):
+        owners = STATS.get("owners", [])
+        if not owners:
+            await msg.reply_text("Команда пока не настроила получение обращений. Попробуй позже.")
+            return
+        delivered = False
+        for owner_id in owners:
+            try:
+                await context.bot.send_message(
+                    chat_id=owner_id,
+                    text=f"💬 Обращение через бота\nОтветить: /reply {update.effective_user.id} текст\n\n{text[:3500]}",
+                )
+                delivered = True
+            except TelegramError:
+                log.warning("Не удалось доставить обращение владельцу %s", owner_id)
+        await msg.reply_text("Сообщение передано команде ✅" if delivered else "Не получилось передать сообщение. Попробуй позже.")
+        return
     if len(text) < 2:
         await msg.reply_text("Пришли ссылку или название трека 🙂")
         return
@@ -1189,6 +1226,7 @@ def main() -> None:
     app.add_handler(CommandHandler("stats", stats))
     app.add_handler(CommandHandler("invite", invite))
     app.add_handler(CommandHandler("join", join))
+    app.add_handler(CommandHandler("reply", reply_to_user))
     app.add_handler(CallbackQueryHandler(check_subscription, pattern="^check_sub$"))
     app.add_handler(CallbackQueryHandler(bpm_button, pattern="^bpm$"))
     app.add_handler(CallbackQueryHandler(tune_button, pattern="^tune$"))
