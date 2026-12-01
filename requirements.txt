@@ -1,0 +1,10 @@
+# Зависимости бота. Версии на сервере ставятся как «последние» (pip install --upgrade),
+# точные номера сними на сервере: /root/mp3bot/venv/bin/pip freeze
+python-telegram-bot>=21,<23
+yt-dlp[default]
+numpy
+# Необязательно: точнее определяет BPM. Если не установилась — бот использует запасной алгоритм на numpy.
+essentia
+# Необязательно: JavaScript-рантайм для yt-dlp (ставится setup.sh)
+# deno
+# Системные программы (не pip): ffmpeg, python3 >= 3.10
