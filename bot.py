@@ -335,6 +335,66 @@ async def reply_to_user(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await update.message.reply_text("Не удалось отправить ответ. Возможно, пользователь заблокировал бота.")
 
 
+async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Подготовить рассылку всем пользователям: /broadcast текст сообщения."""
+    uid = update.effective_user.id
+    if uid not in STATS.get("owners", []):
+        return
+    text = (update.message.text or "").partition(" ")[2].strip()
+    if not text:
+        await update.message.reply_text("Напиши так:\n/broadcast Текст сообщения")
+        return
+    if len(text) > 4000:
+        await update.message.reply_text("Сообщение слишком длинное. Сократи его до 4000 знаков.")
+        return
+
+    context.user_data["broadcast_draft"] = text
+    preview = text if len(text) <= 2500 else text[:2499] + "…"
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ Отправить всем", callback_data="broadcast_confirm"),
+        InlineKeyboardButton("❌ Отмена", callback_data="broadcast_cancel"),
+    ]])
+    await update.message.reply_text(
+        f"📣 Получателей: {len(STATS.get('users', {}))}\n\n"
+        f"Проверь сообщение:\n\n{preview}",
+        reply_markup=keyboard,
+    )
+
+
+async def broadcast_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Подтвердить или отменить подготовленную владельцем рассылку."""
+    query = update.callback_query
+    uid = query.from_user.id
+    if uid not in STATS.get("owners", []):
+        await query.answer("Недоступно", show_alert=True)
+        return
+    if query.data == "broadcast_cancel":
+        context.user_data.pop("broadcast_draft", None)
+        await query.answer("Рассылка отменена")
+        await query.edit_message_text("Рассылка отменена.")
+        return
+
+    text = context.user_data.pop("broadcast_draft", None)
+    if not text:
+        await query.answer("Черновик уже устарел", show_alert=True)
+        return
+    await query.answer()
+    await query.edit_message_text("⏳ Отправляю рассылку…")
+
+    sent = 0
+    failed = 0
+    for user_id in list(STATS.get("users", {})):
+        try:
+            await context.bot.send_message(chat_id=int(user_id), text=text)
+            sent += 1
+        except (TelegramError, ValueError):
+            failed += 1
+        await asyncio.sleep(0.05)
+    await query.edit_message_text(
+        f"✅ Рассылка завершена.\n\nДоставлено: {sent}\nНе доставлено: {failed}"
+    )
+
+
 # ---------- Spotify / Apple Music / Яндекс Музыка ----------
 # Из этих сервисов скачать звук напрямую нельзя (он защищён).
 # Поэтому узнаём название трека со страницы и ищем его на YouTube.
@@ -1227,6 +1287,8 @@ def main() -> None:
     app.add_handler(CommandHandler("invite", invite))
     app.add_handler(CommandHandler("join", join))
     app.add_handler(CommandHandler("reply", reply_to_user))
+    app.add_handler(CommandHandler("broadcast", broadcast))
+    app.add_handler(CallbackQueryHandler(broadcast_button, pattern="^broadcast_(confirm|cancel)$"))
     app.add_handler(CallbackQueryHandler(check_subscription, pattern="^check_sub$"))
     app.add_handler(CallbackQueryHandler(bpm_button, pattern="^bpm$"))
     app.add_handler(CallbackQueryHandler(tune_button, pattern="^tune$"))
