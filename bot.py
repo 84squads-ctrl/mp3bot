@@ -348,7 +348,7 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await update.message.reply_text("Сообщение слишком длинное. Сократи его до 4000 знаков.")
         return
 
-    context.user_data["broadcast_draft"] = text
+    context.user_data["broadcast_draft"] = {"kind": "text", "text": text}
     preview = text if len(text) <= 2500 else text[:2499] + "…"
     keyboard = InlineKeyboardMarkup([[
         InlineKeyboardButton("✅ Отправить всем", callback_data="broadcast_confirm"),
@@ -357,6 +357,48 @@ async def broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         f"📣 Получателей: {len(STATS.get('users', {}))}\n\n"
         f"Проверь сообщение:\n\n{preview}",
+        reply_markup=keyboard,
+    )
+
+
+async def broadcast_media(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Подготовить рассылку фото или GIF с подписью /broadcast текст."""
+    uid = update.effective_user.id
+    if uid not in STATS.get("owners", []):
+        return
+    msg = update.message
+    match = re.match(r"^/broadcast(?:@\w+)?(?:\s+(.*))?$", (msg.caption or "").strip(), re.I | re.S)
+    if not match:
+        return
+    caption = (match.group(1) or "").strip()
+    if len(caption) > 1000:
+        await msg.reply_text("Подпись слишком длинная. Сократи её до 1000 знаков.")
+        return
+
+    if msg.photo:
+        kind = "photo"
+        file_id = msg.photo[-1].file_id
+        media_name = "фото"
+    elif msg.animation:
+        kind = "animation"
+        file_id = msg.animation.file_id
+        media_name = "GIF"
+    else:
+        return
+
+    context.user_data["broadcast_draft"] = {
+        "kind": kind,
+        "file_id": file_id,
+        "caption": caption,
+    }
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ Отправить всем", callback_data="broadcast_confirm"),
+        InlineKeyboardButton("❌ Отмена", callback_data="broadcast_cancel"),
+    ]])
+    preview = caption or "без подписи"
+    await msg.reply_text(
+        f"📣 Получателей: {len(STATS.get('users', {}))}\n"
+        f"Вложение: {media_name}\n\nПодпись:\n{preview}",
         reply_markup=keyboard,
     )
 
@@ -374,8 +416,8 @@ async def broadcast_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         await query.edit_message_text("Рассылка отменена.")
         return
 
-    text = context.user_data.pop("broadcast_draft", None)
-    if not text:
+    draft = context.user_data.pop("broadcast_draft", None)
+    if not draft:
         await query.answer("Черновик уже устарел", show_alert=True)
         return
     await query.answer()
@@ -385,7 +427,21 @@ async def broadcast_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     failed = 0
     for user_id in list(STATS.get("users", {})):
         try:
-            await context.bot.send_message(chat_id=int(user_id), text=text)
+            chat_id = int(user_id)
+            if draft["kind"] == "photo":
+                await context.bot.send_photo(
+                    chat_id=chat_id,
+                    photo=draft["file_id"],
+                    caption=draft["caption"] or None,
+                )
+            elif draft["kind"] == "animation":
+                await context.bot.send_animation(
+                    chat_id=chat_id,
+                    animation=draft["file_id"],
+                    caption=draft["caption"] or None,
+                )
+            else:
+                await context.bot.send_message(chat_id=chat_id, text=draft["text"])
             sent += 1
         except (TelegramError, ValueError):
             failed += 1
@@ -1289,6 +1345,7 @@ def main() -> None:
     app.add_handler(CommandHandler("reply", reply_to_user))
     app.add_handler(CommandHandler("broadcast", broadcast))
     app.add_handler(CallbackQueryHandler(broadcast_button, pattern="^broadcast_(confirm|cancel)$"))
+    app.add_handler(MessageHandler(filters.PHOTO | filters.ANIMATION, broadcast_media))
     app.add_handler(CallbackQueryHandler(check_subscription, pattern="^check_sub$"))
     app.add_handler(CallbackQueryHandler(bpm_button, pattern="^bpm$"))
     app.add_handler(CallbackQueryHandler(tune_button, pattern="^tune$"))
